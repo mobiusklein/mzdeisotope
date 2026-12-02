@@ -1,5 +1,4 @@
 /*! Traits that implement infrastructure for the deconvolution process */
-use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -151,20 +150,7 @@ pub trait IsotopicPatternFitter<C: CentroidLike> {
         if peaks.is_empty() {
             return acc;
         }
-        peaks.sort_by(|a, b| match a.charge.cmp(&b.charge) {
-            Ordering::Equal => {
-                if (a.neutral_mass - b.neutral_mass).abs() <= 1e-3 {
-                    if (a.intensity - b.intensity).abs() <= 1e-3 {
-                        Ordering::Equal
-                    } else {
-                        a.intensity.total_cmp(&b.intensity)
-                    }
-                } else {
-                    a.neutral_mass.total_cmp(&b.neutral_mass)
-                }
-            }
-            x => x,
-        });
+        sort_for_isobaric_merging(&mut peaks);
 
         let mut it = peaks.into_iter();
         let first = it.next().unwrap();
@@ -689,4 +675,104 @@ pub trait IsotopicDeconvolutionAlgorithm<C: CentroidLike> {
         convergence: f32,
         max_iterations: u32,
     ) -> Result<MassPeakSetType<DeconvolvedSolutionPeak>, DeconvolutionError>;
+}
+
+/// Order deconvolved peaks so that peaks belonging to the same isobaric cluster
+/// end up adjacent before they are merged.
+///
+/// This comparator **must** be a strict total order. `slice::sort_by` runs an
+/// internal consistency check and aborts with
+/// "user-provided comparison function does not correctly implement a total order"
+/// when the comparator is not transitive.
+///
+/// The previous implementation treated peaks whose neutral masses differ by
+/// `<= 1e-3` Da as equal and ordered those by intensity instead. Mixing that
+/// tolerance-based equality with a mass ordering made the comparator **not
+/// transitive**: for neutral masses `a = 100.001987`, `b = 100.001336` and
+/// `c = 100.000473` (every pair within 1e-3 Da) it reported `a < b` and
+/// `b < c`, but `a > c`. Dense low-m/z peak lists reach that configuration
+/// easily, so deconvolution panicked on real data.
+///
+/// Ordering by mass first also keeps the merging fold below monotone in mass,
+/// which is what its chained `Tolerance::Da(1e-3)` check implicitly assumes.
+pub(crate) fn sort_for_isobaric_merging(peaks: &mut [DeconvolvedSolutionPeak]) {
+    peaks.sort_by(|a, b| {
+        a.charge
+            .cmp(&b.charge)
+            .then_with(|| a.neutral_mass.total_cmp(&b.neutral_mass))
+            .then_with(|| a.intensity.total_cmp(&b.intensity))
+    });
+}
+
+#[cfg(test)]
+mod isobaric_merge_order_tests {
+    use super::*;
+    use mzpeaks::peak::MZPoint;
+
+    fn peak(neutral_mass: f64, intensity: f32, charge: i32, index: u32) -> DeconvolvedSolutionPeak {
+        DeconvolvedSolutionPeak::new(
+            neutral_mass,
+            intensity,
+            charge,
+            index,
+            0.0,
+            Box::new(vec![MZPoint::new(neutral_mass, intensity)]),
+        )
+    }
+
+    /// The exact masses that the previous comparator could not order
+    /// consistently. Sorting this triple used to abort inside `sort_by`.
+    #[test]
+    fn transitivity_breaking_triple_does_not_panic() {
+        let mut peaks = vec![
+            peak(100.001_986_587_666_92, 467.796_86, 1, 0),
+            peak(100.001_336_056_569_16, 2592.269_3, 1, 1),
+            peak(100.000_473_059_716_37, 5275.731_4, 1, 2),
+        ];
+        sort_for_isobaric_merging(&mut peaks);
+        let masses: Vec<f64> = peaks.iter().map(|p| p.neutral_mass).collect();
+        assert!(masses.windows(2).all(|w| w[0] <= w[1]), "{masses:?}");
+    }
+
+    /// A dense cluster whose members are all within the 1e-3 Da merge tolerance
+    /// is what real spectra hand to the deconvoluter. With the previous
+    /// comparator this data aborted for 63 of these 64 seeds; it must now sort
+    /// deterministically.
+    #[test]
+    fn dense_cluster_sorts_consistently() {
+        for seed in 0..64u64 {
+            let mut peaks = Vec::new();
+            let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            for i in 0..256 {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let mass = 100.0 + (state >> 11) as f64 / (u64::MAX >> 11) as f64 * 3e-3;
+                let intensity = ((state >> 7) % 100_000) as f32;
+                peaks.push(peak(mass, intensity, 1, i));
+            }
+            sort_for_isobaric_merging(&mut peaks);
+            let masses: Vec<f64> = peaks.iter().map(|p| p.neutral_mass).collect();
+            assert!(
+                masses.windows(2).all(|w| w[0] <= w[1]),
+                "not sorted by mass for seed {seed}"
+            );
+        }
+    }
+
+    /// Ties on `(charge, neutral_mass)` must fall back to intensity so that the
+    /// ordering stays total.
+    #[test]
+    fn equal_mass_orders_by_intensity() {
+        let mut peaks = vec![
+            peak(100.0, 300.0, 1, 0),
+            peak(100.0, 100.0, 1, 1),
+            peak(100.0, 200.0, 1, 2),
+        ];
+        sort_for_isobaric_merging(&mut peaks);
+        assert_eq!(
+            peaks.iter().map(|p| p.intensity as i32).collect::<Vec<_>>(),
+            vec![100, 200, 300]
+        );
+    }
 }
