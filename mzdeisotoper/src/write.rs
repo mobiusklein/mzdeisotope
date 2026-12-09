@@ -144,7 +144,7 @@ pub(crate) fn postprocess_frames(
     if matches!(output_format, MassSpectrometryFormat::MzML) {
         if let Some(precursor) = group.group.precursor.take() {
             let descr = precursor.description().clone();
-            let mut spec = RawSpectrum::from(precursor);
+            let mut spec = RawSpectrum::try_from(precursor).unwrap();
             spec.arrays.iter_mut().for_each(|(_, a)| { a.store_compressed(BinaryCompressionType::Zlib).unwrap() });
             let spec = FrameResult::Flattened(spec, descr);
             grp.precursor = Some(spec);
@@ -152,7 +152,7 @@ pub(crate) fn postprocess_frames(
         let mut products = Vec::new();
         for product in group.group.products {
             let descr = product.description().clone();
-            let mut spec = RawSpectrum::from(product);
+            let mut spec = RawSpectrum::try_from(product).unwrap();
             spec.arrays.iter_mut().for_each(|(_, a)| { a.store_compressed(BinaryCompressionType::Zlib).unwrap() });
             let spec = FrameResult::Flattened(spec, descr);
             products.push(spec);
@@ -163,14 +163,14 @@ pub(crate) fn postprocess_frames(
         let mut grp = IonMobilityFrameGroup::default();
         if let Some(precursor) = group.group.precursor.take() {
             let descr = precursor.description().clone();
-            let spec = RawSpectrum::from(precursor);
+            let spec = RawSpectrum::try_from(precursor).unwrap();
             let spec = FrameResult::Flattened(spec, descr);
             grp.precursor = Some(spec);
         }
         let mut products = Vec::new();
         for product in group.group.products {
             let descr = product.description().clone();
-            let spec = FrameResult::Flattened(RawSpectrum::from(product), descr);
+            let spec = FrameResult::Flattened(RawSpectrum::try_from(product).unwrap(), descr);
             products.push(spec);
         }
         grp.products = products;

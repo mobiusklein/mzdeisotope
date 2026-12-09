@@ -185,7 +185,7 @@ fn main() -> io::Result<()> {
         MzMLWriterType::new(fh);
 
     #[allow(unexpected_cfgs)]
-    let mut frame = mzdata::mz_read!("test/data/20200204_BU_8B8egg_1ug_uL_7charges_60_min_Slot2-11_1_244.mzML.gz".as_ref(), reader => {
+    let mut frame = mzdata::MZReader::open_path("test/data/20200204_BU_8B8egg_1ug_uL_7charges_60_min_Slot2-11_1_244.mzML.gz").map(|reader| {
         writer.copy_metadata_from(&reader);
         let mut reader = mzdata::io::Generic3DIonMobilityFrameSource::new(reader);
         let frame: mzdata::spectrum::MultiLayerIonMobilityFrame<_, DeconvolvedSolutionFeature<IonMobility>> = reader.get_frame_by_id(sid).unwrap();

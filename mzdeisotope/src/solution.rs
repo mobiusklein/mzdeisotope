@@ -6,9 +6,9 @@ use itertools::multizip;
 
 use mzdata::spectrum::{BinaryArrayMap, BinaryDataArrayType, DataArray};
 use mzdata::utils::neutral_mass;
+use mzpeaks;
 use mzpeaks::peak::MZPoint;
 use mzpeaks::prelude::*;
-use mzpeaks;
 use mzpeaks::{CoordinateLike, IntensityMeasurement, KnownCharge, MZ};
 
 use mzdata::spectrum::bindata::{
@@ -87,7 +87,7 @@ impl BuildFromArrayMap for DeconvolvedSolutionPeak {
             ArrayType::IntensityArray,
             ArrayType::ChargeArray,
             ArrayType::nonstandard(DECONVOLUTION_SCORE_ARRAY_NAME),
-            ArrayType::nonstandard(ISOTOPIC_ENVELOPE_ARRAY_NAME)
+            ArrayType::nonstandard(ISOTOPIC_ENVELOPE_ARRAY_NAME),
         ])
     }
 
@@ -208,34 +208,30 @@ impl BuildArrayMapFrom for DeconvolvedSolutionPeak {
         score_array.compression = BinaryCompressionType::Decoded;
         envelope_array.compression = BinaryCompressionType::Decoded;
 
-        for p in source.iter() {
-            let mz: f64 = p.mz();
-            let inten: f32 = p.intensity();
-            let charge = p.charge();
-
-            let raw_bytes: [u8; mem::size_of::<f64>()] = mz.to_le_bytes();
-            mz_array.data.extend(raw_bytes);
-
-            let raw_bytes: [u8; mem::size_of::<f32>()] = inten.to_le_bytes();
-            intensity_array.data.extend(raw_bytes);
-
-            let raw_bytes: [u8; mem::size_of::<i32>()] = charge.to_le_bytes();
-            charge_array.data.extend(raw_bytes);
-
-            let raw_bytes: [u8; mem::size_of::<f32>()] = p.score.to_le_bytes();
-            score_array.data.extend(raw_bytes);
-
-            p.envelope.iter().for_each(|pt| {
-                let raw_bytes: [u8; mem::size_of::<f32>()] = (pt.mz as f32).to_le_bytes();
-                envelope_array.data.extend(raw_bytes);
-                let raw_bytes: [u8; mem::size_of::<f32>()] = pt.intensity.to_le_bytes();
-                envelope_array.data.extend(raw_bytes);
-            });
-
-            envelope_array.data.extend(0.0f32.to_le_bytes());
-            envelope_array.data.extend(0.0f32.to_le_bytes());
-        }
-
+        mz_array.extend_iter(source.iter().map(|p| p.mz())).unwrap();
+        intensity_array
+            .extend_iter(source.iter().map(|p| p.intensity))
+            .unwrap();
+        charge_array
+            .extend_iter(source.iter().map(|p| p.charge))
+            .unwrap();
+        score_array
+            .extend_iter(source.iter().map(|p| p.score))
+            .unwrap();
+        envelope_array
+            .extend_iter(
+                source
+                    .iter()
+                    .map(|p| {
+                        p.envelope
+                            .iter()
+                            .map(|pi| [pi.mz() as f32, pi.intensity])
+                            .chain([[0.0f32, 0.0f32]])
+                            .flatten()
+                    })
+                    .flatten(),
+            )
+            .unwrap();
         arrays.add(mz_array);
         arrays.add(intensity_array);
         arrays.add(charge_array);
@@ -245,12 +241,9 @@ impl BuildArrayMapFrom for DeconvolvedSolutionPeak {
     }
 }
 
-
 /// Perform an in-place conversion of the peaks from being multiply charged to singly charged,
 /// setting their charge to the new requested charge.
-pub fn decharge_peaks_in_place<
-    D: DeconvolutedCentroidLike + KnownChargeMut,
->(
+pub fn decharge_peaks_in_place<D: DeconvolutedCentroidLike + KnownChargeMut>(
     peaks: &mut [D],
     new_charge: i32,
 ) {

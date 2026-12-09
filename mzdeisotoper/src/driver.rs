@@ -258,9 +258,7 @@ impl MZDeiosotoper {
         debug!("Using {} cores", num_threads);
         rayon::ThreadPoolBuilder::new()
             .num_threads(num_threads)
-            .thread_name(|i| {
-                format!("worker-{i}")
-            })
+            .thread_name(|i| format!("worker-{i}"))
             .build()
             .unwrap()
     }
@@ -570,10 +568,10 @@ impl MZDeiosotoper {
                     let handle = io::BufWriter::new(fs::File::create(self.output_file.clone())?);
                     if compressed {
                         let encoder = GzEncoder::new(handle, Compression::best());
-                        let writer = MGFWriterType::new(encoder);
+                        let writer: MGFWriterType<_, _, _, mzdata::io::mgf::MZDataMGFStyle> = MGFWriterType::new(encoder);
                         self.run_workflow(reader, writer, MassSpectrometryFormat::MGF)?
                     } else {
-                        let writer = MGFWriterType::new(handle);
+                        let writer = MGFWriterType::<_, _, _, mzdata::io::mgf::MZDataMGFStyle>::new(handle);
                         self.run_workflow(reader, writer, MassSpectrometryFormat::MGF)?
                     }
                 }
